@@ -70,6 +70,9 @@ class MethodTracer
     /** @var array<string, 'enum'|'interface'|'trait'|'abstract_class'|null> */
     private array $declKindCache = [];
 
+    /** @var array<string, bool> */
+    private array $projectClassCache = [];
+
     /** Marker hop type for a dispatch verb whose job argument can't be resolved statically. */
     public const UNRESOLVED_DISPATCH = 'unresolved-dispatch';
 
@@ -447,6 +450,25 @@ class MethodTracer
 
             private const EVENT_FUNCTIONS = ['event'];
 
+            /**
+             * The static verbs of Laravel's two Dispatchable traits, by the kind of class they are
+             * called on, with the method that stands for the dispatch in the graph.
+             */
+            private const DISPATCH_VERBS = [
+                'job' => [
+                    'dispatchIf' => 'handle',
+                    'dispatchUnless' => 'handle',
+                    'dispatchSync' => 'handle',
+                    'dispatchAfterResponse' => 'handle',
+                ],
+                'event' => [
+                    'dispatch' => '__construct',
+                    'dispatchIf' => '__construct',
+                    'dispatchUnless' => '__construct',
+                    'broadcast' => '__construct',
+                ],
+            ];
+
             /** @var string[] global dispatch helpers: built-in plus any configured extras */
             private array $dispatchFunctions;
 
@@ -718,10 +740,10 @@ class MethodTracer
                     $resourceFqcn = $this->qualifySibling($fqcn);
                     // A recursive resource composing its own type (a tree of comments,
                     // interactions, …) is a self-loop that adds no reach — skip it.
-                    if ($this->tracer->looksLikeResource($resourceFqcn)
-                        && ! $this->isFrameworkClass($resourceFqcn)
-                        && $resourceFqcn !== $this->currentFqcn) {
-                        $this->hops[] = ['fqcn' => $resourceFqcn, 'method' => 'toArray', 'type' => 'resource', 'visibility' => 'public'];
+                    if ($this->tracer->looksLikeResource($resourceFqcn) && ! $this->isFrameworkClass($resourceFqcn)) {
+                        if ($resourceFqcn !== $this->currentFqcn) {
+                            $this->hops[] = ['fqcn' => $resourceFqcn, 'method' => 'toArray', 'type' => 'resource', 'visibility' => 'public'];
+                        }
 
                         return;
                     }
@@ -730,6 +752,24 @@ class MethodTracer
                 // Eloquent static queries: User::find(), Order::create() …
                 if ($this->looksLikeModel($fqcn) && in_array($method, MethodTracer::MODEL_STATIC_METHODS, true)) {
                     $this->hops[] = ['fqcn' => $fqcn, 'method' => $method, 'type' => 'model', 'visibility' => 'public'];
+
+                    return;
+                }
+
+                // Any other static call into the project's own code: a named constructor, a helper
+                // on the class itself, an application facade. `withChain` is left to JobGroups, which
+                // does not see it while chain detection is off.
+                if ($method !== 'withChain'
+                    && ! $this->looksLikeModel($fqcn)
+                    && ! $this->isFrameworkClass($fqcn)
+                    && $this->tracer->isProjectClass($fqcn)) {
+                    $type = $this->classifyFqcn($fqcn);
+                    $this->hops[] = [
+                        'fqcn' => $fqcn,
+                        'method' => self::DISPATCH_VERBS[$type][$method] ?? $method,
+                        'type' => $type,
+                        'visibility' => 'public',
+                    ];
                 }
             }
 
@@ -1481,6 +1521,23 @@ class MethodTracer
     public function declarationKind(string $fqcn): ?string
     {
         return $this->declKindForFqcn($fqcn);
+    }
+
+    /**
+     * Whether the scanned project declares this class. The file lookup ends in a search by short
+     * name, so a vendor class can find a project file that declares another class of that name.
+     */
+    public function isProjectClass(string $fqcn): bool
+    {
+        if (isset($this->projectClassCache[$fqcn])) {
+            return $this->projectClassCache[$fqcn];
+        }
+
+        $file = $this->resolveFile($fqcn);
+        $ast = $file === null ? null : $this->parser->parse($file)['ast'];
+
+        return $this->projectClassCache[$fqcn] = $ast !== null
+            && PhpExtendsFqcnResolver::namespaceFromAst($ast) === substr($fqcn, 0, (int) strrpos($fqcn, '\\'));
     }
 
     private function declKindForFqcn(string $fqcn): ?string
