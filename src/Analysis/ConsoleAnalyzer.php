@@ -392,6 +392,13 @@ class ConsoleAnalyzer
                         ?? $arg->value->class->toString();
                 }
 
+                if ($method === 'job'
+                    && $arg?->value instanceof Node\Expr\New_
+                    && $arg->value->class instanceof Node\Name) {
+                    return PhpFileParser::resolvedName($arg->value->class)
+                        ?? $arg->value->class->toString();
+                }
+
                 return null;
             }
 
@@ -714,7 +721,7 @@ class ConsoleAnalyzer
                 // the wild; reading only `new Job` dropped every `job(Job::class)` entry.
                 $value = $arg->value;
                 if ($value instanceof Node\Expr\New_ && $value->class instanceof Node\Name) {
-                    return $this->resolveClass($value->class->toString()) ?: null;
+                    return $this->resolveClass($value->class) ?: null;
                 }
 
                 return $this->resolveClassConst($value) ?: null;
@@ -761,15 +768,15 @@ class ConsoleAnalyzer
                     && $node->class instanceof Node\Name
                     && $node->name instanceof Node\Identifier
                     && $node->name->toString() === 'class') {
-                    return $this->resolveClass($node->class->toString());
+                    return $this->resolveClass($node->class);
                 }
 
                 return '';
             }
 
-            private function resolveClass(string $name): string
+            private function resolveClass(Node\Name $name): string
             {
-                return $this->useMap[$name] ?? $name;
+                return PhpFileParser::resolvedName($name) ?? $name->toString();
             }
 
             private function strArg(Node\Arg $arg): ?string
