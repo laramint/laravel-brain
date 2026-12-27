@@ -3016,6 +3016,18 @@ class GraphBuilder
                 ]));
             }
 
+            // Edge: schedule → the job it runs. A class whose file cannot be found gets no node,
+            // because the schedule already shows its name and there is nothing else to say.
+            if ($entry->type === 'job') {
+                $jobFqcn = ltrim($entry->target, '\\');
+                if ($this->resolveFile($jobFqcn) !== '') {
+                    $this->ensureNode($jobFqcn, 'handle', 'job', []);
+                    $this->addEdge($schedId, $this->nodeIdForHop($jobFqcn, 'handle'), 'runs', 'schedule-to-job');
+                }
+
+                continue;
+            }
+
             // Edge: schedule → the command it runs. Looked up by name, because the target is a
             // name and the node id is a signature; the exact-id form silently matched only the
             // commands that happen to declare no options.
