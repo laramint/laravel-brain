@@ -421,15 +421,13 @@ class PhpStructureInspector
             return [];
         }
 
-        $out = [];
         $traverser = new NodeTraverser;
-        $visitor = new class($out, $includePrivate) extends NodeVisitorAbstract
+        $visitor = new class($includePrivate) extends NodeVisitorAbstract
         {
-            /**
-             * @param  list<array{name: string, static: bool, visibility: string, params: list<array{name: string, type: ?string}>, returnType: ?string}>  $out
-             */
-            // @phpstan-ignore-next-line property.onlyWritten
-            public function __construct(private array &$out, private bool $includePrivate) {}
+            /** @var list<array{name: string, static: bool, visibility: string, params: list<array{name: string, type: ?string}>, returnType: ?string}> */
+            public array $methods = [];
+
+            public function __construct(private bool $includePrivate) {}
 
             public function enterNode(Node $node): ?int
             {
@@ -448,7 +446,7 @@ class PhpStructureInspector
                     if ($vis === 'private' && ! $this->includePrivate) {
                         continue;
                     }
-                    $this->out[] = [
+                    $this->methods[] = [
                         'name' => $name,
                         'static' => $stmt->isStatic(),
                         'visibility' => $vis,
@@ -508,7 +506,7 @@ class PhpStructureInspector
         $traverser->addVisitor($visitor);
         $traverser->traverse($parsed['ast']);
 
-        return $out;
+        return $visitor->methods;
     }
 
     public function fileDeclaresEnumOrInterface(string $file): bool
